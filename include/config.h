@@ -50,7 +50,7 @@
 // Fixed ultrasonic sensor faces straight ahead of the microphone pair.
 #define DISPLAY_ECHO_MATCH_DEG   8
 #define DISPLAY_SOUND_HOLD_MS     1500u
-#define AUDIO_TO_SERVO_GAIN       1.0f
+#define AUDIO_TO_SERVO_GAIN       1.9f
 #define AUDIO_TRACK_WINDOW        3u
 #define AUDIO_TRACK_MIN_HITS      2u
 #define AUDIO_TRACK_SWITCH_HITS   2u

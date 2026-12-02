@@ -53,7 +53,6 @@ static bool update_angle_tracker(angle_tracker_t *tracker,
         now_ms - tracker->last_detection_ms > AUDIO_TRACK_RESET_MS) {
         tracker->count = 0;
         tracker->next = 0;
-        tracker->initialized = false;
         tracker->candidate_hits = 0;
     }
     tracker->last_detection_ms = now_ms;
@@ -146,6 +145,7 @@ int main(void)
     float filtered_angle = 0.0f;
     float distance_cm = -1.0f;
     float display_direction_deg = 0.0f;
+    float target_angle = servo_get_angle();
     uint64_t last_sound_ms = 0;
     uint64_t ignore_audio_until_ms = 0;
     absolute_time_t next_distance_read = get_absolute_time();
@@ -159,22 +159,22 @@ int main(void)
             next_distance_read = make_timeout_time_ms(250);
         }
 
+        bool audio_ready =
+            to_ms_since_boot(get_absolute_time()) >= ignore_audio_until_ms;
+
         if (!microphone_read_samples(left_buf, right_buf, MIC_TEST_FRAMES)) {
             printf("ERROR: microphone sample capture failed.\n");
-        } else if (to_ms_since_boot(get_absolute_time()) >=
-                       ignore_audio_until_ms &&
+        } else if (audio_ready &&
                    audio_estimate_angle(left_buf, right_buf, MIC_TEST_FRAMES, &angle) &&
                    update_angle_tracker(&tracker, angle, &filtered_angle)) {
             last_sound_ms = to_ms_since_boot(get_absolute_time());
-            float relative_direction_deg = -filtered_angle;
-            float servo_center =
-                (SERVO_MIN_ANGLE + SERVO_MAX_ANGLE) * 0.5f;
-            display_direction_deg = relative_direction_deg;
-            float target_angle = servo_center +
-                                 (relative_direction_deg *
-                                  AUDIO_TO_SERVO_GAIN);
-            if (relative_direction_deg >= -AUDIO_TRACK_CENTER_DEADBAND_DEG &&
-                relative_direction_deg <= AUDIO_TRACK_CENTER_DEADBAND_DEG) {
+            display_direction_deg = -filtered_angle;
+
+            float servo_center = (SERVO_MIN_ANGLE + SERVO_MAX_ANGLE) * 0.5f;
+            target_angle = servo_center + display_direction_deg * AUDIO_TO_SERVO_GAIN;
+
+            if (angles_within(display_direction_deg, 0.0f,
+                              AUDIO_TRACK_CENTER_DEADBAND_DEG)) {
                 target_angle = servo_center;
             }
             if (target_angle < SERVO_TRACK_MIN_ANGLE) {
@@ -182,28 +182,27 @@ int main(void)
             } else if (target_angle > SERVO_TRACK_MAX_ANGLE) {
                 target_angle = SERVO_TRACK_MAX_ANGLE;
             }
-
-            float current_angle = servo_get_angle();
-            float step = target_angle - current_angle;
-            if (step > SERVO_TRACK_MAX_STEP) {
-                target_angle = current_angle + SERVO_TRACK_MAX_STEP;
-            } else if (step < -SERVO_TRACK_MAX_STEP) {
-                target_angle = current_angle - SERVO_TRACK_MAX_STEP;
-            }
-
-            if (target_angle != current_angle) {
-                servo_set_angle(target_angle);
-                ignore_audio_until_ms =
-                    to_ms_since_boot(get_absolute_time()) +
-                    SERVO_AUDIO_MUTE_MS;
-                printf("Sound: %+6.1f deg filtered, servo: %.1f deg, distance: %.1f cm\n",
-                       (double)filtered_angle,
-                       (double)servo_get_angle(),
-                       (double)distance_cm);
-            }
         }
 
         uint64_t now_ms = to_ms_since_boot(get_absolute_time());
+        float current_angle = servo_get_angle();
+        if (now_ms >= ignore_audio_until_ms && target_angle != current_angle) {
+            float next_angle = target_angle;
+            float step = target_angle - current_angle;
+
+            if (step > SERVO_TRACK_MAX_STEP) {
+                next_angle = current_angle + SERVO_TRACK_MAX_STEP;
+            } else if (step < -SERVO_TRACK_MAX_STEP) {
+                next_angle = current_angle - SERVO_TRACK_MAX_STEP;
+            }
+
+            servo_set_angle(next_angle);
+            ignore_audio_until_ms =
+                to_ms_since_boot(get_absolute_time()) + SERVO_AUDIO_MUTE_MS;
+            printf("Sound: %+6.1f deg filtered, servo: %.1f deg, distance: %.1f cm\n",
+                   (double)filtered_angle, (double)next_angle, (double)distance_cm);
+        }
+
         bool object_in_range =
             distance_cm >= DISPLAY_OBJECT_MIN_CM &&
             distance_cm <= DISPLAY_OBJECT_MAX_CM;
