@@ -7,6 +7,25 @@
 #define M_PI 3.14159265358979323846
 #endif
 
+static int64_t cross_correlate(const int32_t *left,
+                               const int32_t *right,
+                               size_t count,
+                               int lag)
+{
+    int64_t correlation = 0;
+    size_t start = (lag < 0) ? (size_t)(-lag) + 1 : 1;
+    size_t end = (lag > 0) ? (count - (size_t)lag) : count;
+
+    for (size_t i = start; i < end; ++i) {
+        size_t right_index = lag < 0
+            ? i - (size_t)(-lag)
+            : i + (size_t)lag;
+        correlation += (int64_t)left[i] * (int64_t)right[right_index];
+    }
+
+    return correlation;
+}
+
 bool audio_estimate_angle(const int32_t *left_buf,
                           const int32_t *right_buf,
                           size_t count,
@@ -58,14 +77,7 @@ bool audio_estimate_angle(const int32_t *left_buf,
     int64_t best_corr = INT64_MIN;
 
     for (int lag = -max_lag; lag <= max_lag; ++lag) {
-        int64_t corr = 0;
-        size_t start = (lag < 0) ? (size_t)(-lag) + 1 : 1;
-        size_t end   = (lag > 0) ? (count - (size_t)lag) : count;
-
-        for (size_t i = start; i < end; ++i) {
-            corr += (int64_t)diff_l[i] * (int64_t)diff_r[i + lag];
-        }
-
+        int64_t corr = cross_correlate(diff_l, diff_r, count, lag);
         if (corr > best_corr) {
             best_corr = corr;
             best_lag = lag;
@@ -79,8 +91,27 @@ bool audio_estimate_angle(const int32_t *left_buf,
         return false;
     }
 
-    // 5. Convert sample lag to angle
-    float sin_theta = ((float)best_lag * SPEED_OF_SOUND_MPS) /
+    float lag = (float)best_lag;
+    if (best_lag > -max_lag && best_lag < max_lag) {
+        int64_t left_corr =
+            cross_correlate(diff_l, diff_r, count, best_lag - 1);
+        int64_t right_corr =
+            cross_correlate(diff_l, diff_r, count, best_lag + 1);
+        int64_t curvature = left_corr - 2 * best_corr + right_corr;
+        if (curvature < 0) {
+            float offset = 0.5f * (float)(left_corr - right_corr) /
+                           (float)curvature;
+            if (offset > 0.5f) {
+                offset = 0.5f;
+            } else if (offset < -0.5f) {
+                offset = -0.5f;
+            }
+            lag += offset;
+        }
+    }
+
+    // 5. Convert the interpolated sample lag to angle.
+    float sin_theta = (lag * SPEED_OF_SOUND_MPS) /
                       ((float)MIC_SAMPLE_RATE * MIC_SPACING_M);
 
     if (sin_theta > 1.0f) sin_theta = 1.0f;

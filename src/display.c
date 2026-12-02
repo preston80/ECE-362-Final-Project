@@ -391,8 +391,12 @@ void display_show_tracking(bool object_in_range,
     static bool previous_sound;
     static int previous_angle;
     static int previous_distance;
+    static bool has_direction;
 
-    int angle = sound_detected ? (int)lroundf(direction_deg) : 0;
+    if (sound_detected) {
+        has_direction = true;
+    }
+    int angle = has_direction ? (int)lroundf(direction_deg) : 0;
     int distance = distance_cm >= 0.0f ? (int)lroundf(distance_cm) : -1;
     uint64_t now_ms = to_ms_since_boot(get_absolute_time());
     if (drawn && (now_ms - last_update_ms < TRACKING_REFRESH_MS ||
@@ -411,14 +415,14 @@ void display_show_tracking(bool object_in_range,
 
     if (!drawn || previous_sound != sound_detected || previous_angle != angle) {
         char angle_text[24] = "LISTENING";
-        if (sound_detected) {
+        if (has_direction) {
             snprintf(angle_text, sizeof(angle_text), "%+d DEG", angle);
         }
         display_fill_rect(0, 158, current_width, 22, COLOR_BLACK);
         draw_centered_text(158, angle_text, COLOR_CYAN, 3);
     }
 
-    draw_radar(sound_detected, angle, object_in_range, distance, aligned);
+    draw_radar(has_direction, angle, object_in_range, distance, aligned);
     display_fill_rect(0, 190, current_width, 42, COLOR_BLACK);
     const char *echo_status = aligned ? "ECHO NEAR BEARING" :
                               object_in_range ? "OBJECT AHEAD" : "NO NEAR ECHO";
